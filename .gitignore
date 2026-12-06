@@ -27,6 +27,9 @@ tools/rootfs/_selftest/
 # 专题设计文档: 不随源码发布 (README 末尾有说明)
 docs/
 
+# 阶段收口记录: 只留本机
+PHASE7-COMPLETE.md
+
 # 空占位文件
 third_party/limine.md
 
