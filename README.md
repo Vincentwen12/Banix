@@ -1,5 +1,9 @@
 # Banix
 
+> **本项目的代码由 AI 生成。** 内核、用户态程序、构建脚本与自检体系均为 AI 编写
+> （DeepSeek harness 驱动，人工负责定义目标与验收标准），后期交互调试使用 BananaGUI。
+> 所有结论以 QEMU 串口日志为准，详见文末「关于」。
+
 Banix 是一个从零实现的 x86-64 操作系统，使用 UEFI + Limine 引导。它不是 Linux 的分支，也不包含 Linux 内核源码。
 
 系统从 ext2 磁盘加载 Ubuntu 用户态程序（`bash`、`python3`、`gcc`、`curl`），根目录可写且跨重启保留。内核侧实现了 ARP / IPv4 / ICMP / UDP / DNS / TCP 与 socket 层，并提供足以支撑常规程序的 Linux 系统调用 ABI，因此 guest 内的 `python3` 可以完成域名解析与 HTTP 请求。另有一套原生 `.bex` 程序（`ls`、`cat`、`echo` 等，支持管道与重定向）作为基础工具。
