@@ -1,124 +1,100 @@
 # Banix
 
-从零写的 x86-64 操作系统。UEFI + Limine 引导，不是 Linux 分支，不含 Linux 源码。
+Banix 是一个从零实现的 x86-64 操作系统，使用 UEFI + Limine 引导。它不是 Linux 的分支，也不包含 Linux 内核源码。
 
-现在能跑：ext2 磁盘上的 Ubuntu 用户态（`bash` / `python3` / `gcc` / `curl`），根目录可写、重启还在；
-内核自带 ARP / IPv4 / ICMP / UDP / DNS / TCP 和 socket 层，guest 里的 `python3` 能解域名、跑 HTTP；
-一套原生的 `.bex` 程序（`ls` / `cat` / `echo`，带管道和重定向）。
+系统从 ext2 磁盘加载 Ubuntu 用户态程序（`bash`、`python3`、`gcc`、`curl`），根目录可写且跨重启保留。内核侧实现了 ARP / IPv4 / ICMP / UDP / DNS / TCP 与 socket 层，并提供足以支撑常规程序的 Linux 系统调用 ABI，因此 guest 内的 `python3` 可以完成域名解析与 HTTP 请求。另有一套原生 `.bex` 程序（`ls`、`cat`、`echo` 等，支持管道与重定向）作为基础工具。
 
----
+## 构建
 
-## 谁写的
+### 依赖
 
-代码基本是 AI 写的。前期用 DeepSeek harness 一阶段一阶段推：人定目标和验收标准，
-AI 写实现、跑自检、修回归；后期交互调试用 BananaGUI（https://github.com/Vincentwen12/BananaGUI）。
+| 依赖 | 说明 |
+|---|---|
+| Windows + PowerShell 5.1 | 构建与运行脚本环境 |
+| QEMU | 默认安装于 `D:\qemu`，路径见 `build.ps1` 顶部 |
+| OVMF 固件 | `OVMF_CODE.fd` / `OVMF_VARS.fd`，默认取自 `D:\qemu\share` |
+| x86_64-elf 工具链 | 置于 `x86_elf_windows\bin` |
 
-验收不看 AI 说"应该没问题"，看 QEMU 串口日志，见后面「验收」一节。
+后两项不随仓库提供，见「仓库内容」。
 
----
+### rootfs
 
-## 30 秒上手
-
-前置：Windows + PowerShell 5.1；QEMU（默认 `D:\qemu`，`build.ps1` 顶部可改）；OVMF 固件
-`OVMF_CODE.fd` / `OVMF_VARS.fd`（默认从 `D:\qemu\share` 取）；x86_64-elf 交叉工具链放在
-`x86_elf_windows\bin`。后两条都不在仓库里，见下节。
-
-```powershell
-.\build.cmd shell
-```
-
-`shell` 一次做完这些：
-
-1. 编译内核、用户程序、ESP、可启动镜像；
-2. 挂 `build\rootfs.img` 作为第二块 IDE 盘（Ubuntu 用户态）；
-3. 挂 `virtio-net` 网卡（QEMU user-net：guest `10.0.2.15`，网关 `10.0.2.2`，DNS `10.0.2.3`）；
-4. 进串口交互控制台，guest 里直接是 shell 提示符。
-
-进入 guest 后（`PATH` 默认就是 `/bin:/usr/bin`，直接敲即可）：
-
-```
-banix:/$ pip --version
-banix:/$ python3 -V
-banix:/$ gcc --version
-banix:/$ curl -sI http://example.com
-```
-
-退出 QEMU：`Ctrl-A`，然后按 `X`。
-
-> `pip` 是 Banix 提供的 `.bex` 包装（转发给 `python3 -m pip`）。原因是
-> `/usr/bin/pip` 是带 `#!` 的脚本，而内核 exec 不解析 shebang。
-> 在 **bash 里**请用 `python3 -m pip`。
-
-> 没有 `build\rootfs.img` 会直接报错并提示先跑：
-> `powershell -ExecutionPolicy Bypass -File tools\rootfs\build_rootfs.ps1`
-
----
-
-## 仓库里有什么
-
-| 内容 | 入库 | 说明 |
-|---|---|---|
-| `src/` `include/` `user/` | ✅ | 内核源码、头文件、`.bex` 用户态程序 |
-| `build.ps1` `build.cmd` `limine.conf` `linker.ld` | ✅ | 构建入口、引导配置、链接脚本 |
-| `tools/*.ps1` `tools/rootfs/*` | ✅ | 自检与 rootfs 构建脚本（含 `fs_manifest.txt` 清单） |
-| `limine-binary/` | ✅ | Limine 12.9.0 引导器（x64 EFI + Windows 工具，5 MB） |
-| `x86_elf_windows/` | ❌ 2.8 GB | x86_64-elf 交叉工具链；自行准备，或改 `build.ps1` 指向已有路径 |
-| `tools/rootfs/debs/`、`tools/rootfs/rootfs/` | ❌ ~1.9 GB | Ubuntu 的 `.deb` 和解包后的用户态；由 `tools/rootfs/build_rootfs.ps1` 重新下载生成 |
-| `build/` | ❌ | 构建产物：内核 ELF、`banix.img`、日志 |
-| `docs/` | ❌ | 专题设计文档，本机保留，不随仓库发布 |
-| `OVMF_CODE.fd` `OVMF_VARS.fd` | ❌ | 从 QEMU 安装目录复制的固件副本 |
-
-`build\rootfs.img` 不在仓库里，缺了 `build.cmd shell` 会直接报错并提示先建：
+`build\rootfs.img` 不入库，首次构建前需生成：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\rootfs\build_rootfs.ps1
 ```
 
-这一步要联网下 Ubuntu 24.04 的包（约 1.9 GB），第一次慢。
+脚本联网下载 Ubuntu 24.04 软件包（约 1.9 GB），解包后组装 ext2 镜像。缺少该文件时 `build.cmd shell` 会报错并提示。
 
----
-
-## 常用命令
+### 命令
 
 | 命令 | 作用 |
 |---|---|
-| `.\build.cmd` | 只构建（默认 cmdline 是 `banix.selftest=all`，跑全量自检） |
-| `.\build.cmd shell` | **交互 + 磁盘 + 网卡 + shell 提示符**（最常用） |
-| `.\build.cmd fs -Interactive` | 交互 + 磁盘，**没有网卡** |
-| `.\build.cmd run` | headless 跑 60 秒，打印过滤后的串口日志 |
-| `.\build.cmd fs -Selftest linuxfs -TimeoutSec 90` | 定向自检（需要磁盘） |
-| `.\build.cmd -Selftest all` | 全量自检（烧进镜像，下次启动跑） |
-| `.\build.cmd run -Smp 4 -Selftest smp` | SMP 验收：4 个 CPU，3 个 AP 必须 online |
-| `tools\net-selftest.ps1` | 内核侧网络验收（ARP/ICMP/DNS/HTTP/socket） |
-| `tools\linuxnet-selftest.ps1` | guest 里真实 `python3` 联网验收 |
+| `.\build.cmd` | 构建。默认 cmdline 为 `banix.selftest=all` |
+| `.\build.cmd shell` | 构建并以交互方式启动：磁盘 + 网卡 + shell 提示符 |
+| `.\build.cmd fs -Interactive` | 交互启动，挂磁盘，不挂网卡 |
+| `.\build.cmd run` | 无界面运行 60 秒并输出过滤后的串口日志 |
+| `.\build.cmd -Selftest <name>` | 将自检模式写入镜像 cmdline |
+| `.\build.cmd fs -Selftest linuxfs -TimeoutSec 90` | 定向自检（需磁盘） |
+| `.\build.cmd run -Smp 4 -Selftest smp` | 4 CPU 启动验收 |
+| `tools\net-selftest.ps1` | 内核侧网络验收（ARP / ICMP / DNS / HTTP / socket） |
+| `tools\linuxnet-selftest.ps1` | guest 内 `python3` 联网验收 |
 | `tools\rootfs\build_rootfs.ps1` | 重建 Ubuntu rootfs 镜像 |
 
-`build.cmd` 和 `build.ps1` 参数完全一致，只是绕开执行策略。所有 `-Tag <名字>`
-的产物都在 `build\<名字>\`，可以边跑虚拟机边构建另一个镜像。
+`build.cmd` 与 `build.ps1` 参数一致，前者用于绕开执行策略。带 `-Tag <名字>` 的产物位于 `build\<名字>\`，支持并行构建。
 
-### 自检模式（`-Selftest <name>`）
+## 运行
 
-`none` 是"什么都不跑"（安静启动、不进用户态）；留空或未知名字跑全量 `all`。
-
-定向模式（需要磁盘或网卡，**故意不放进 `all`**）：
-
-```
-user abi shell exec linux linuxdyn linuxfs rwfs net linuxnet fork demand fault
+```powershell
+.\build.cmd shell
 ```
 
----
+该命令依次完成：编译内核与用户程序、生成 ESP 与可启动镜像、将 `build\rootfs.img` 作为第二块 IDE 盘挂载、挂载 `virtio-net` 网卡（QEMU user-net，guest `10.0.2.15`，网关 `10.0.2.2`，DNS `10.0.2.3`）、进入串口交互控制台。
 
-## guest 里到底有什么
+guest 内 `PATH` 为 `/bin:/usr/bin`：
 
-### 多核（SMP）
+```
+banix:/$ python3 -V
+banix:/$ gcc --version
+banix:/$ curl -sI http://example.com
+```
 
-现在已经能真正把 AP 拉起来了（Limine MP 协议，不是自己写 trampoline）：
+退出 QEMU：按 `Ctrl-A`，再按 `X`。
+
+## 文件系统布局
+
+| 路径 | 来源 |
+|---|---|
+| `/bin` | initramfs，Banix 原生 `.bex` 程序 |
+| `/usr`、`/usr/bin`、`/etc`、`/lib`、`/lib64` | ext2 磁盘（Ubuntu 文件系统） |
+| `/tmp`、`/root`、`/var`、`/home`、`/dev` | tmpfs，可写 |
+
+挂载表定义于 `src/kernel/fs/ext2root.c` 的 `k_disk_mounts`。`/bin` 优先于 `/usr/bin`，因此 `ls`、`cat` 使用原生实现；Ubuntu 程序可直接调用，也可用绝对路径（`/usr/bin/bash -c '...'`）。
+
+## Python 与 pip
+
+镜像包含 `python3-pip`（Python 3.10.4，pip 22.0.2），并提供 `/bin/pip.bex`（`user/cmd/pip.c`）转发至 `/usr/bin/python3 -m pip`：
+
+```
+banix:/$ pip --version
+pip 22.0.2 from /usr/lib/python3/dist-packages/pip (python 3.10)
+```
+
+- 原生 shell 中可直接执行 `pip`；bash 中需使用 `python3 -m pip`，因为 `/usr/bin/pip` 是 `#!` 脚本，而内核 exec 不解析 shebang。
+- `pip` 不带参数时只打印帮助，不启动 python3。
+- TCG 单核下启动 python3 首次输出需 10~30 秒。
+- `pip install` 走 HTTPS，TLS 由用户态 libssl 完成；内核 socket 层仅覆盖常用路径，部分请求可能返回 `ENOSYS`。
+
+新增软件包：编辑 `tools\rootfs\packages.txt` 后重建 rootfs。
+
+## 多核
+
+AP 通过 Limine MP 协议启动：
 
 ```powershell
 .\build.cmd run -Smp 4 -Selftest smp
 ```
-
-真机串口证据：
 
 ```
 [smp] 4 cpu(s) reported, bsp lapic id=0
@@ -129,72 +105,7 @@ user abi shell exec linux linuxdyn linuxfs rwfs net linuxnet fork demand fault
 selftest smp: PASS
 ```
 
-AP 会带着自己的内核栈跑到 `smp_ap_main()`，打印一行报到后 park（`cli; hlt`）。
-调度器还是单核假设（全局 `g_current`、单个 runqueue），所以别让 AP 参与调度。
-per-CPU current、per-CPU runqueue、IPI、跨核唤醒都是下一阶段的事。
-
-### 两个世界：`.bex` 和 Ubuntu ELF
-
-两条路径各管一段，分工如下：
-
-| 路径 | 来源 | 内容 |
-|---|---|---|
-| `/bin` | initramfs（tmpfs） | Banix 自带程序：`shell.bex`、`cat.bex`、`ls.bex` … |
-| `/usr/bin` | **ext2 磁盘的 `/bin`** | Ubuntu：`bash`、`python3`、`curl`、`wget`、`gcc`、`node`、`npm` |
-| `/usr` | ext2 磁盘 | Ubuntu 的 `/usr` |
-| `/etc`、`/lib`、`/lib64` | ext2 磁盘 | 配置、动态库、`ld-linux-x86-64.so.2` |
-| `/tmp`、`/root`、`/var`、`/home`、`/dev` | tmpfs overlay | 可写 |
-
-挂载表在 `src/kernel/fs/ext2root.c` 的 `k_disk_mounts`。
-
-- 原生 shell 的 `PATH` 默认是 **`/bin:/usr/bin`**，`bash` / `python3` / `gcc` / `curl` / `wget` / `pip` 直接就能敲；
-- `.bex` 在前，所以 `ls` / `cat` 仍优先用 Banix 自带程序（smoke 脚本行为不变）；
-- 也可以用绝对路径：`/usr/bin/bash -c '...'`。
-
-### `pip` 已经装好（Python 3.10.4 / pip 22.0.2）
-
-镜像里已经包含 `python3-pip`，并额外提供了 `/bin/pip.bex` 包装
-（`user/cmd/pip.c`，转发给 `/usr/bin/python3 -m pip`）。真机验证：
-
-```
-banix:/$ pip --version
-pip 22.0.2 from /usr/lib/python3/dist-packages/pip (python 3.10)
-```
-
-注意：
-- **原生 shell 里直接敲 `pip`**（走 `.bex` 包装）；**bash 里**用
-  `python3 -m pip`，因为 `/usr/bin/pip` 是 `#!` 脚本，内核 exec 不解析 shebang；
-- **`pip` 不带参数时不会启动 python3**：包装直接打印一屏短帮助并马上返回
-  （`pip help` 才启动 python3）。不带参数真的去跑 `python3 -m pip` 会先静默
-  十几秒，再吐 pip 自己的 usage，交互上像是卡死；
-- 每个真实命令都要启动 python3（TCG 单核下首次输出约 10~30 秒），
-  敲完等提示符回来即可，不是死机；
-- `pip install` 走 HTTPS。TLS 由用户态的 `libssl` 完成，但本内核的 socket 层
-  只覆盖常用路径；如果遇到卡住/`ENOSYS`，那是网络栈的已知边界，不是 pip 没装。
-
-需要别的包时：把包名加进 `packages.txt` 重建 rootfs（见
-[装一个软件包](#c-装一个-ubuntu-软件包)）。
-
-### 为什么有网卡了 `curl` 还是不通
-
-`build.ps1 fs -Interactive` **不挂网卡**。要么用 `build.ps1 shell`，
-要么显式加 `-Net`。判断标准是串口里有没有这两行：
-
-```
-[virtio-net] ready (legacy): queue=256 mac=52:54:00:12:34:56
-[net] link up ip=10.0.2.15 gw=10.0.2.2 (static, qemu user-net)
-```
-
-### 交互式 bash 的限制
-
-直接敲 `bash` 进交互模式**不保证好用**：`bash -i` 需要真 tty + job control
-（`setpgid` / `tcsetpgrp` / `SIGTTIN`），这部分未实现。可靠用法是每条命令
-`bash -c '...'`。
-
-网络也只在 TCP **客户端主动打开**这一层：没有 `listen` / `accept`，
-`sendmsg` / `recvmsg` 仍是 `ENOSYS`（`send` / `recv` 走 `sendto` / `recvfrom`，正常程序不受影响）。
-
----
+AP 在自有内核栈上执行 `smp_ap_main()`，打印报到信息后 park（`cli; hlt`）。调度器目前为单核实现（全局 `g_current`、单一运行队列），AP 不参与调度。
 
 ## 目录结构
 
@@ -214,148 +125,94 @@ user/                  用户态：init.c、shell.c、cmd/*.c（编译成 .bex�
 tools/                 自检脚本、pyrun、rootfs 构建
 ```
 
----
+## 自检
 
-## 扩展指南
+自检模式由内核 cmdline 控制，默认 `banix.selftest=all`。
 
-### A. 加一个内核自检
+| 模式 | 说明 |
+|---|---|
+| `all` 或留空 | 全量自检 |
+| `none` | 不执行自检，也不进入交互 shell |
+| `user abi shell exec linux linuxdyn linuxfs rwfs net linuxnet fork demand fault` | 定向自检 |
 
-1. 在 `src/kernel/selftest.c` 写 `static int st_foo(void)`，失败返回非 0；
-2. 在 `selftest_run()` 里加一条分发：
+会改变调度、进入 Ring 3 或依赖磁盘 / 网卡的模式仅用于定向自检，不纳入 `all`。
 
-```c
-if (str_eq(val, "foo")) {
-    report("foo", st_foo());
-    goto summary;
-}
-```
+新增自检：在 `src/kernel/selftest.c` 添加 `static int st_foo(void)`，于 `selftest_run()` 中分发。失败必须返回非 0，不得静默跳过。
 
-3. 需要磁盘 / 网卡 / fork 的自检**不要**放进默认的全量链；
-4. 写一个 `tools\foo-selftest.ps1`，用完整**行前缀**做断言（见"验收"）。
+## 验收规则
 
-### B. 加一个 `.bex` 命令
+- 断言对象为串口输出的完整行或行前缀，不做子串匹配。历史问题：`hi` 曾匹配到 `highest=`，造成误判 PASS。
+- 判定依据为日志中的 token，而非 QEMU 退出码。内核不关机，超时退出属正常现象。
+- 日志位于 `build\gate\pyrun-<tag>.log`。
 
-```c
-/* user/cmd/hello.c */
-#include <stdint.h>
-#include <banix/syscall.h>
-#include "../lib/syscall.h"
+## 已知限制
 
-int main(int argc, char **argv)
-{
-    (void)argc; (void)argv;
-    const char *s = "hello from a .bex program\n";
-    banix_write(1, s, 27);
-    return 0;
-}
-```
+- `bash -i` 不可用：缺少 tty 与 job control（`setpgid`、`tcsetpgrp`、`SIGTTIN`）。请使用 `bash -c '...'`。
+- 网络仅支持 TCP 客户端主动连接，无 `listen` / `accept`；`sendmsg` / `recvmsg` 返回 `ENOSYS`，`send` / `recv` 走 `sendto` / `recvfrom`。
+- 调度器为单核实现，AP 启动后 park。
+- ext2 镜像超过 457 MiB 后不再作为 Limine module 加载，只能作为 ATA 磁盘挂载。
+- 内核 exec 不解析 shebang。
 
-在 `build.ps1` 的 `$userBexPrograms` 里加一行：
+## 扩展
+
+**新增 `.bex` 命令**：在 `user/cmd/` 添加源文件，于 `build.ps1` 的 `$userBexPrograms` 注册：
 
 ```powershell
 [pscustomobject]@{ Name = 'hello'; Sources = @('cmd/hello.c') },
 ```
 
-重建后，guest 里：
+程序只使用 `include/banix/syscall.h` 的 `banix_*` ABI，不依赖 libc。最小示例见 `user/cmd/echo.c`。
 
-```
-banix:/$ hello          # /bin/hello.bex 由 PATH 搜索到
-```
+**新增驱动**：头文件放 `include/kernel/drivers/`，实现放 `src/kernel/drivers/`（源文件按目录递归收集，无需修改构建列表）。提供 `int foo_init(void)`，失败返回负错误码。在 `kmain.c` 中按依赖顺序调用，参考 `virtio_net_init()` 位于 `pci_init()` 之后、`irq_init()` 之前。向用户态暴露方法时使用 `driver_register_kernel()` / `driver_call_kernel()`，用户态对应 `BANIX_SYS_drv_register` / `BANIX_SYS_drv_call`，范例见 `src/kernel/driver/driver.c` 与 `user/drv/time_srv.c`。
 
-用户程序只用 `include/banix/syscall.h` 里的 `banix_*` 原生 ABI，不依赖 libc。
-`user/cmd/echo.c` 是最小完整示例。
+**新增 Linux 系统调用**：在 `include/banix/linux.h` 添加号位与常量，在 `src/kernel/linux/linux_syscall.c` 的 `switch` 中实现，返回 `-(long)LINUX_EXXX`。用户态参数必须经 `copy_from_user` / `copy_str_from_user` 拷贝。验收使用真实程序，不单测返回值。
 
-### C. 装一个 Ubuntu 软件包
-
-1. 编辑 `tools\rootfs\packages.txt`，一行一个包名（依赖会递归下载）；
-2. 重建镜像：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\rootfs\build_rootfs.ps1
-```
-
-3. 脚本会下载 `.deb`、解包、生成 `/etc/ld.so.cache`、按 `fs_manifest.txt`
-   组装 ext2 并自检。细节见 `tools\rootfs\README.md`。
-
-注意：镜像大小 ≈ guest 的磁盘占用。**超过 457 MiB 就不会再作为 Limine
-module 加载**，只能当 ATA 磁盘用（`build.ps1 fs` / `shell` 正是这么挂的）。
-
-### D. 加一个驱动
-
-内核源文件是**目录递归收集**的，新加 `.c` 不需要改构建列表。
-
-1. 头文件放 `include/kernel/drivers/foo.h`，实现放 `src/kernel/drivers/foo.c`；
-2. 提供 `int foo_init(void)`，失败返回负错误码，**不要 panic**；
-3. 在 `kmain.c` 里按依赖顺序调用它（参考 `virtio_net_init()` 在
-   `pci_init()` 之后、`irq_init()` 之前）；
-4. 如果要给用户态提供方法，用驱动程序框架：
-
-```c
-#include <kernel/syscall_k.h>
-
-driver_register_kernel("foo", 1u, n_methods, methods);   /* 内核内登记 */
-driver_call_kernel("foo", method, arg, out_ptr);         /* 调用 */
-```
-
-用户态对应 `BANIX_SYS_drv_register` / `BANIX_SYS_drv_call`。
-完整范例见 `src/kernel/driver/driver.c` 与 `user/drv/time_srv.c`。
-
-### E. 加一个 Linux 系统调用号位
-
-1. `include/banix/linux.h` 加号位与常量；
-2. `src/kernel/linux/linux_syscall.c` 的 `switch` 里实现，返回
-   `-(long)LINUX_EXXX`；
-3. 参数从用户态来的一定走 `copy_from_user` / `copy_str_from_user`；
-4. 用 `tools\linuxnet-selftest.ps1` 那种"真实程序跑通"的方式验收，不要只测返回值。
-
----
-
-## 验收：为什么不能只匹配关键字
-
-本项目的硬规则：
-
-- **证据必须是真机串口输出**，完整行或行前缀，不做子串匹配
-  （历史上 `hi` 匹配到了 `highest=`，直接造成假 PASS）；
-- 会改变调度 / 进 Ring 3 / 需要磁盘或网卡的模式，**只做定向自检**，
-  不进 `all`；
-- QEMU 退出码为超时是正常的（内核不关机），判定看 token 和日志。
-
-日志位置：`build\gate\pyrun-<tag>.log`。
-
----
-
-## 排障表
+## 排障
 
 | 现象 | 原因 | 解决 |
 |---|---|---|
-| 启动后停在日志，没有提示符 | cmdline 是 `selftest=none` 或 `all` 末尾直接退出，压根不进交互 shell | `build.ps1 shell` |
-| `sh: python3: not found` | 旧镜像/旧 shell 的 `PATH` 没有 `/usr/bin` | 用当前构建；或手动 `PATH=/bin:/usr/bin` |
-| `pip: not found` | 旧镜像里没有 `pip` 包装 | 重建（`packages.txt` 已含 `python3-pip`）；bash 里用 `python3 -m pip` |
-| `curl: Network is unreachable` | 这次启动没挂网卡 | `build.ps1 shell` 或 `-Net` |
-| `bash -i` 行为异常 | 没有 tty/job control | 用 `bash -c '...'` |
-| `-NoBuild` 之后 `image missing` | 换 tag 后该 tag 从没构建过 | 用同一个 `-Tag` 先构建 |
-| 构建动不了 / 第二次构建报错 | 共享 `build\obj` 被并行构建清掉 | 每个并行构建用不同 `-Tag` |
-| `TX poll timed out` | 中断关闭时自旋等 virtio TX | 已知已修（`vn_relax`）；复现请贴日志 |
+| 启动后停在日志，无提示符 | cmdline 为 `selftest=none`，或 `all` 结束后不进入交互 shell | `build.ps1 shell` |
+| `sh: python3: not found` | 旧镜像或旧 shell 的 `PATH` 缺少 `/usr/bin` | 使用当前构建，或手动设置 `PATH=/bin:/usr/bin` |
+| `pip: not found` | 旧镜像缺少 pip 包装 | 重建（`packages.txt` 已含 `python3-pip`）；bash 中用 `python3 -m pip` |
+| `curl: Network is unreachable` | 本次启动未挂网卡 | `build.ps1 shell` 或加 `-Net` |
+| `bash -i` 行为异常 | 无 tty / job control | 使用 `bash -c '...'` |
+| `-NoBuild` 后报 `image missing` | 该 tag 从未构建 | 先用同一 `-Tag` 构建 |
+| 并行构建报错 | 共享 `build\obj` 被其他构建清理 | 每个并行构建使用不同 `-Tag` |
+| `TX poll timed out` | 中断关闭时自旋等待 virtio TX | 已修（`vn_relax`）；复现请附日志 |
 
----
+## 仓库内容
 
-## 约定（改代码前先看）
+| 内容 | 入库 | 说明 |
+|---|---|---|
+| `src/` `include/` `user/` | 是 | 内核源码、头文件、`.bex` 用户态程序 |
+| `build.ps1` `build.cmd` `limine.conf` `linker.ld` | 是 | 构建入口、引导配置、链接脚本 |
+| `tools/` | 是 | 自检脚本与 rootfs 构建器（含 `fs_manifest.txt` 清单） |
+| `limine-binary/` | 是 | Limine 12.9.0（x64 EFI 与 Windows 工具） |
+| `x86_elf_windows/` | 否，2.8 GB | x86_64-elf 工具链，需自行准备或修改 `build.ps1` |
+| `tools/rootfs/debs/`、`tools/rootfs/rootfs/` | 否，约 1.9 GB | Ubuntu 软件包与解包结果，由 `build_rootfs.ps1` 生成 |
+| `build/` | 否 | 构建产物 |
+| `docs/` | 否 | 专题设计文档 |
+| `OVMF_CODE.fd` `OVMF_VARS.fd` | 否 | 固件副本 |
 
-- **PowerShell 脚本纯 ASCII、无 BOM**：换到 GBK/ANSI 代码页会解析错；
-- **注释统一用中文**，术语首次出现给英文原名（`VFS`、`inode`、`page fault`），不写纯英文注释块；
-- 传给 GNU 工具的路径用 `/`；
-- 并行构建必须 `-Tag <owner>`；
-- 新增自检失败要**响亮失败**，不要静默跳过；
-- 文档与实现漂移时，以真机串口日志为准。
+## 约定
 
----
+- PowerShell 脚本纯 ASCII、无 BOM，换到 GBK / ANSI 代码页会解析失败。
+- 注释统一用中文，术语首次出现给出英文原名（`VFS`、`inode`、`page fault`）。
+- 传给 GNU 工具的路径使用 `/`。
+- 并行构建必须使用 `-Tag <owner>`。
+- 自检失败必须显著报错，不得静默跳过。
+- 文档与实现冲突时，以真机串口日志为准。
 
-## 更多文档
+## 专题文档
 
-`docs\` 里还有四份专题文档，记设计取舍和踩过的坑。这些**没传仓库**，只在本机：
+`docs\` 下另有四份文档，记录设计取舍与已修问题，不随仓库发布：
 
-- `docs/networking.md` — 网络分层、验收命令、三个已修根因；
-- `docs/linux-abi.md` / `docs/linux-abi-l1.md` — Linux ABI 与 L1 用户态；
-- `docs/writable-root.md` — 可写 ext2 根与 overlay。
+- `docs/networking.md`：网络分层、验收命令、已修根因
+- `docs/linux-abi.md`、`docs/linux-abi-l1.md`：Linux ABI 与 L1 用户态
+- `docs/writable-root.md`：可写 ext2 根与 overlay
 
-仓库里能读的只有 `tools/rootfs/README.md`（rootfs 构建器与加包流程）。
+仓库内可读的只有 `tools/rootfs/README.md`（rootfs 构建器与加包流程）。
+
+## 关于
+
+代码由 AI 编写：前期使用 DeepSeek harness 按阶段推进，人工定义目标与验收标准；后期交互调试使用 BananaGUI。所有验收以 QEMU 串口日志为准。
