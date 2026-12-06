@@ -1,46 +1,33 @@
 # Banix
 
-一个**从零编写的 x86-64 操作系统**（UEFI + Limine 引导，不是 Linux 的分支、不含任何 Linux 源码），
-目标是**跑真实 Linux 用户态程序**：
-磁盘可写、网络通、`python3` / `bash` / `gcc` / `curl` 能直接用。
+从零写的 x86-64 操作系统。UEFI + Limine 引导，不是 Linux 分支，不含 Linux 源码。
 
-当前能做的事：
-
-- 从 ext2 磁盘启动完整 Ubuntu 用户态（`/usr/bin`），根目录可写、跨重启持久；
-- 内核自带网络栈：ARP / IPv4 / ICMP / UDP + DNS / TCP 客户端 / socket 层；
-- Linux 系统调用 ABI：guest 里的 `python3` 能 `getaddrinfo` 解析域名并跑完 HTTP；
-- 自带的原生 `.bex` shell：`cd` / `pwd` / `echo` / `exit` / `help`、管道、重定向。
+现在能跑：ext2 磁盘上的 Ubuntu 用户态（`bash` / `python3` / `gcc` / `curl`），根目录可写、重启还在；
+内核自带 ARP / IPv4 / ICMP / UDP / DNS / TCP 和 socket 层，guest 里的 `python3` 能解域名、跑 HTTP；
+一套原生的 `.bex` 程序（`ls` / `cat` / `echo`，带管道和重定向）。
 
 ---
 
-## 这个项目是怎么写出来的
+## 谁写的
 
-Banix 的内核、用户态程序、构建脚本与自检体系，是**在 DeepSeek harness（DeepSeek 的编码智能体）
-驱动下逐阶段写成的**：人负责定目标、定验收标准，智能体负责实现、自检、修回归。
+代码基本是 AI 写的。前期用 DeepSeek harness 一阶段一阶段推：人定目标和验收标准，
+AI 写实现、跑自检、修回归；后期交互调试用 BananaGUI（https://github.com/Vincentwen12/BananaGUI）。
 
-后期（交互调试、盯 QEMU 串口、看 diff）主要用 **BananaGUI** 辅助：
-
-- BananaGUI — https://github.com/Vincentwen12/BananaGUI
-
-一句话：**代码主要由 AI 写，把关靠"真机串口证据 + 人"**。后面的「验收」章节就是这个原则的落地方式：
-所有结论都必须能落到 QEMU 串口的完整行或行前缀上，不做子串匹配、不靠"看起来对"。
+验收不看 AI 说"应该没问题"，看 QEMU 串口日志，见后面「验收」一节。
 
 ---
 
 ## 30 秒上手
 
-前置（**仓库里只放源码，装不下的载荷都不入库**，见下节）：
-
-- Windows + PowerShell 5.1；
-- QEMU（默认 `D:\qemu`，可在 `build.ps1` 顶部改）；
-- OVMF 固件 `OVMF_CODE.fd` / `OVMF_VARS.fd`（默认从 `D:\qemu\share` 取）；
-- x86_64-elf 交叉工具链，放在 `x86_elf_windows\bin`。
+前置：Windows + PowerShell 5.1；QEMU（默认 `D:\qemu`，`build.ps1` 顶部可改）；OVMF 固件
+`OVMF_CODE.fd` / `OVMF_VARS.fd`（默认从 `D:\qemu\share` 取）；x86_64-elf 交叉工具链放在
+`x86_elf_windows\bin`。后两条都不在仓库里，见下节。
 
 ```powershell
 .\build.cmd shell
 ```
 
-`shell` 是**一个动词干完全部事情**：
+`shell` 一次做完这些：
 
 1. 编译内核、用户程序、ESP、可启动镜像；
 2. 挂 `build\rootfs.img` 作为第二块 IDE 盘（Ubuntu 用户态）；
@@ -58,7 +45,7 @@ banix:/$ curl -sI http://example.com
 
 退出 QEMU：`Ctrl-A`，然后按 `X`。
 
-> `pip` 是 Banix 提供的 `.bex` 包装（转发给 `python3 -m pip`）。真正的原因：
+> `pip` 是 Banix 提供的 `.bex` 包装（转发给 `python3 -m pip`）。原因是
 > `/usr/bin/pip` 是带 `#!` 的脚本，而内核 exec 不解析 shebang。
 > 在 **bash 里**请用 `python3 -m pip`。
 
@@ -81,14 +68,13 @@ banix:/$ curl -sI http://example.com
 | `docs/` | ❌ | 专题设计文档，本机保留，不随仓库发布 |
 | `OVMF_CODE.fd` `OVMF_VARS.fd` | ❌ | 从 QEMU 安装目录复制的固件副本 |
 
-只 clone 源码就能编译内核和原生 shell；但 `.\build.cmd shell`（跑 Ubuntu 用户态）
-需要 `build\rootfs.img`，缺了会**直接报错并提示**先跑：
+`build\rootfs.img` 不在仓库里，缺了 `build.cmd shell` 会直接报错并提示先建：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\rootfs\build_rootfs.ps1
 ```
 
-这一步会联网下载 Ubuntu 24.04 的包（约 1.9 GB），首次较慢。
+这一步要联网下 Ubuntu 24.04 的包（约 1.9 GB），第一次慢。
 
 ---
 
@@ -143,13 +129,13 @@ user abi shell exec linux linuxdyn linuxfs rwfs net linuxnet fork demand fault
 selftest smp: PASS
 ```
 
-**现状要说清楚**：AP 会带着自己的内核栈跑到 `smp_ap_main()`，打印一行报到后 **park（`cli; hlt`）**。
-调度器仍然是单核假设（全局 `g_current` / 单个 runqueue），所以不要让 AP 参与调度 ——
-这是下一阶段的事（per-CPU current、per-CPU 运行队列、IPI、跨核唤醒）。
+AP 会带着自己的内核栈跑到 `smp_ap_main()`，打印一行报到后 park（`cli; hlt`）。
+调度器还是单核假设（全局 `g_current`、单个 runqueue），所以别让 AP 参与调度。
+per-CPU current、per-CPU runqueue、IPI、跨核唤醒都是下一阶段的事。
 
 ### 两个世界：`.bex` 和 Ubuntu ELF
 
-这是最容易踩的坑，**先看这张表**：
+两条路径各管一段，分工如下：
 
 | 路径 | 来源 | 内容 |
 |---|---|---|
@@ -160,8 +146,6 @@ selftest smp: PASS
 | `/tmp`、`/root`、`/var`、`/home`、`/dev` | tmpfs overlay | 可写 |
 
 挂载表在 `src/kernel/fs/ext2root.c` 的 `k_disk_mounts`。
-
-**所以：**
 
 - 原生 shell 的 `PATH` 默认是 **`/bin:/usr/bin`**，`bash` / `python3` / `gcc` / `curl` / `wget` / `pip` 直接就能敲；
 - `.bex` 在前，所以 `ls` / `cat` 仍优先用 Banix 自带程序（smoke 脚本行为不变）；
@@ -177,7 +161,7 @@ banix:/$ pip --version
 pip 22.0.2 from /usr/lib/python3/dist-packages/pip (python 3.10)
 ```
 
-注意三点：
+注意：
 - **原生 shell 里直接敲 `pip`**（走 `.bex` 包装）；**bash 里**用
   `python3 -m pip`，因为 `/usr/bin/pip` 是 `#!` 脚本，内核 exec 不解析 shebang；
 - **`pip` 不带参数时不会启动 python3**：包装直接打印一屏短帮助并马上返回
@@ -368,12 +352,10 @@ driver_call_kernel("foo", method, arg, out_ptr);         /* 调用 */
 
 ## 更多文档
 
-本机 `docs\` 下另有四份专题设计文档，记录取舍与踩过的坑，**不随本仓库发布**：
+`docs\` 里还有四份专题文档，记设计取舍和踩过的坑。这些**没传仓库**，只在本机：
 
 - `docs/networking.md` — 网络分层、验收命令、三个已修根因；
 - `docs/linux-abi.md` / `docs/linux-abi-l1.md` — Linux ABI 与 L1 用户态；
 - `docs/writable-root.md` — 可写 ext2 根与 overlay。
 
-仓库内可直接读的只有这一份：
-
-- `tools/rootfs/README.md` — rootfs 构建器与加包流程。
+仓库里能读的只有 `tools/rootfs/README.md`（rootfs 构建器与加包流程）。
