@@ -1,0 +1,12 @@
+# 统一用 LF 入库, 检出也保持 LF:
+# 源码树本来就全是 LF, 让 git 自动改写成 CRLF 会污染工作区
+* text=auto eol=lf
+
+# 二进制, 不要做行尾转换
+*.EFI binary
+*.img binary
+*.bex binary
+*.elf binary
+*.fd binary
+*.png binary
+*.gz binary

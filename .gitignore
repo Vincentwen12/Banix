@@ -1,0 +1,37 @@
+# ---------------------------------------------------------------------------
+# 不入库的东西: 全都是"可以重新生成"或"体积过大"的产物/载荷, 源码树里不含它们
+# ---------------------------------------------------------------------------
+
+# 构建产物 (镜像 / 目标文件 / 链接图 / 日志), 见 build.ps1
+build/
+
+# 从 D:\qemu\share 复制来的 OVMF 固件副本
+OVMF_CODE.fd
+OVMF_VARS.fd
+
+# 运行/调试日志
+*.log
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# x86_64-elf 交叉工具链 (~2.8 GB): 自行准备, 见 README「构建前置」
+x86_elf_windows/
+
+# Ubuntu 用户态载荷 (~1.9 GB): 由 tools/rootfs/build_rootfs.ps1 重新下载生成
+tools/rootfs/debs/
+tools/rootfs/rootfs/
+tools/rootfs/_selftest/
+
+# 专题设计文档: 不随源码发布 (README 末尾有说明)
+docs/
+
+# 空占位文件
+third_party/limine.md
+
+# 编辑器 / 系统垃圾
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
